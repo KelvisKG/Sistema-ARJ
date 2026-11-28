@@ -5,7 +5,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
-import { fmtUSD, fmtBCV, precioConTier } from './pricing.js';
+import { fmtUSD, fmtBCV, precioConTier, factorBsDe } from './pricing.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // HELPERS DE DESCARGA
@@ -392,12 +392,13 @@ export function generarFacturaPDF(factura, action = 'download') {
   const empKey = factura.empresa || 'directa';
   const emp = DATOS_EMPRESAS[empKey] || DATOS_EMPRESAS.directa;
 
-  const facturaFecha = formatearFechaSENIAT(factura.fecha);
-  const facturaNum = String(factura.num || '70797').trim();
+  const facturaFecha = formatearFechaSENIAT(factura.fecha || factura.fecha_raw);
+  const facturaNum = String(factura.num || 'SN').trim();
 
   let fechaVence = factura.vence ? formatearFechaSENIAT(factura.vence) : null;
   if (!fechaVence && factura.tipo_pago === 'credito' && Number(factura.dias_credito) > 0) {
-    const fDate = new Date(factura.fecha);
+    const baseFecha = factura.fecha_raw || factura.fecha;
+    const fDate = new Date(baseFecha);
     if (!isNaN(fDate.getTime())) {
       fDate.setDate(fDate.getDate() + Number(factura.dias_credito));
       const dia = String(fDate.getDate()).padStart(2, '0');
@@ -407,51 +408,83 @@ export function generarFacturaPDF(factura, action = 'download') {
   }
   if (!fechaVence) fechaVence = facturaFecha;
 
-  const tasaBCV = Number(factura.tasa_bcv) > 0 ? Number(factura.tasa_bcv) : 1;
+  const tasaBCV = Number(factura.tasa_bcv) || 0;
+  const usaBs = tasaBCV > 0;
+  const factorBs = factorBsDe(factura);
+  const multBs = usaBs ? factorBs * tasaBCV : 1;
+  const monedaEtq = usaBs ? 'VEF' : 'USD';
+
   const totalUSD = Number(factura.total != null ? factura.total : (factura.subtotal_usd != null ? factura.subtotal_usd : 0)) || 0;
-  const subtotalBs = totalUSD * tasaBCV;
+  const totalMostrar = usaBs ? totalUSD * multBs : totalUSD;
 
   const filas = (factura.items || []).map(it => {
     const cant = Number(it.cant != null ? it.cant : (it.cantidad != null ? it.cantidad : 1)) || 1;
     const precioUSD = Number(it.precio != null ? it.precio : (it.precio_unitario != null ? it.precio_unitario : 0)) || 0;
-    const precioBs = precioUSD * tasaBCV;
-    const totalLineaBs = (it.total_linea != null && Number(it.total_linea) > 0)
-      ? Number(it.total_linea) * tasaBCV
-      : cant * precioBs;
-    return [formatearItemDescSENIAT(it), String(cant), fmtBsSENIAT(precioBs), fmtBsSENIAT(totalLineaBs)];
+    const precioUnit = precioUSD * multBs;
+    const totalLinea = (it.total_linea != null && Number(it.total_linea) > 0)
+      ? Number(it.total_linea) * multBs
+      : cant * precioUnit;
+    return [formatearItemDescSENIAT(it), String(cant), fmtBsSENIAT(precioUnit), fmtBsSENIAT(totalLinea)];
   });
+
+  const condPago = factura.tipo_pago === 'credito'
+    ? ((factura.estado === 'pagada' || (Number(factura.saldo_pendiente) || 0) <= 0) ? 'Crédito (Saldada)' : 'Crédito')
+    : 'Contado';
+
+  const clausulas = [];
+  if (usaBs) {
+    clausulas.push(
+      { partes: [{ text: 'El monto de esta factura equivale a US$ ' }, { text: fmtBsSENIAT(totalUSD), bold: true }, { text: ' calculados en bolívares' }] },
+      { partes: [{ text: 'a la tasa BCV del día de emisión de ' }, { text: fmtTasaSENIAT(tasaBCV), bold: true }, { text: ' Bs por dólar' }] }
+    );
+  }
+  if (factura.tipo_pago === 'credito' || (Number(factura.saldo_pendiente) || 0) > 0) {
+    clausulas.push({
+      espacioAntes: usaBs ? 2 : 0,
+      partes: [
+        { text: 'Abonado: ' }, { text: fmtUSD(factura.abonado || 0), bold: true },
+        { text: '  ·  Saldo pendiente: ' }, { text: fmtUSD(factura.saldo_pendiente || 0), bold: true },
+        { text: factura.vence ? `  ·  Vence: ${formatearFechaSENIAT(factura.vence)}` : '' }
+      ]
+    });
+  }
+  if (Number(factura.descuento_manual) > 0) {
+    clausulas.push({
+      espacioAntes: 1.5,
+      partes: [{ text: `Descuento aplicado: ${fmtUSD(factura.descuento_manual)}${factura.motivo_descuento ? ' (' + factura.motivo_descuento + ')' : ''}`, italic: true }]
+    });
+  }
+  if (usaBs) {
+    clausulas.push({ espacioAntes: 2, partes: [{ text: 'IGTF 3% por pago en divisas por un monto en bolívares de _____________' }] });
+  }
 
   renderDocumentoFormaLibre({
     titulo: 'FACTURA',
     etiquetaNumero: 'FACTURA N°',
     numero: facturaNum,
     fechaStr: facturaFecha,
-    bloqueIzqNombre: factura.cliente_nombre_snap || factura.cliente || emp.nombre || 'AGRO-REPUESTOS Y SERVICIOS JIMENEZ',
-    bloqueIzqDir: factura.cliente_dir_snap || factura.cliente_dir || emp.direccion || 'Cr Principal Casa Nro 31 Barrio Altamira, ZP 3301',
-    bloqueIzqCiudad: factura.cliente_ciudad_snap || (factura.cliente_dir_snap ? '' : 'Acarigua , Portuguesa'),
-    bloqueIzqTel: factura.cliente_tel_snap || factura.cliente_tel || emp.telefono || '+58 412-5574541',
-    bloqueIzqRif: factura.cliente_rif_snap || factura.cliente_rif || emp.rif || 'V- 162930024',
+    bloqueIzqNombre: factura.cliente_nombre_snap || factura.cliente || 'CLIENTE GENERAL',
+    bloqueIzqDir: factura.cliente_dir_snap || factura.cliente_dir || '',
+    bloqueIzqCiudad: factura.cliente_ciudad_snap || '',
+    bloqueIzqTel: factura.cliente_tel_snap || factura.cliente_tel || '',
+    bloqueIzqRif: factura.cliente_rif_snap || factura.cliente_rif || '—',
     metadatos: [
-      ['CONDICION DE PAGO: ', (factura.tipo_pago === 'credito') ? 'Crédito' : 'Contado'],
+      ['CONDICION DE PAGO: ', condPago],
       ['VENCE: ', fechaVence],
-      ['VIA DESPACHO: ', factura.via_despacho || '000'],
-      ['ORDEN DE COMPRA N°: ', factura.orden_compra || factura.orden || (facturaNum ? 'S' + facturaNum.replace(/\D/g, '').padStart(5, '0') : 'S07812')],
-      ['VENDEDOR: ', (factura.vendedor || 'MGB').toUpperCase()]
+      ['EMPRESA: ', empKey === 'distribuidora' ? 'Distribuidora ARJ' : 'Venta Directa'],
+      ['ORDEN / REF N°: ', factura.orden_compra || factura.orden || '—'],
+      ['VENDEDOR: ', (factura.vendedor || '—').toUpperCase()]
     ],
-    columnas: ['PRODUCTO', 'CANT', 'PRECIO U.', 'TOTAL'],
+    columnas: ['PRODUCTO', 'CANT', usaBs ? 'PRECIO U.' : 'PRECIO U. $', usaBs ? 'TOTAL' : 'TOTAL $'],
     filas,
-    clausulas: [
-      { partes: [{ text: 'El monto de esta factura equivale a US$ ' }, { text: fmtBsSENIAT(totalUSD), bold: true }, { text: ' calculados en bolívares' }] },
-      { partes: [{ text: 'a la tasa BCV del día de hoy de ' }, { text: fmtTasaSENIAT(tasaBCV), bold: true }, { text: ' Bs por dólar' }] },
-      { espacioAntes: 2.5, partes: [{ text: 'IGTF 3% por pago en divisas por un monto en bolívares de _____________' }] }
-    ],
-    totalIzq: `Subtotal  VEF ${fmtBsSENIAT(subtotalBs)}`,
-    totalCentro: 'I.V.A. ( 0% EXEMPT ) VEF 0,00',
-    totalDer: `TOTAL VEF  ${fmtBsSENIAT(subtotalBs)}`,
+    clausulas,
+    totalIzq: `Subtotal  ${monedaEtq} ${fmtBsSENIAT(totalMostrar)}`,
+    totalCentro: `I.V.A. ( 0% EXEMPT ) ${monedaEtq} 0,00`,
+    totalDer: `TOTAL ${monedaEtq}  ${fmtBsSENIAT(totalMostrar)}`,
     pieNotas: [
-      'Favor depositar a nombre de MAQUINARIAS AGROINDUSTRIALES BARPEL CA',
-      'Bancaribe Cta. Corriente N° 0114 0195 35 1955000036',
-      'Banco Mercantil Cta. Corriente N° 0105 0091 59 1091222762'
+      `${emp.nombre} · ${emp.rif}`,
+      `${emp.direccion} · Tel: ${emp.telefono}`,
+      'Exento de IVA según Decreto 126, Artículo 63, Numeral 02 (Sector agropecuario primario).'
     ],
     anulada: factura.estado === 'anulada',
     filename: `Factura_${facturaNum}_${facturaFecha.replace(/[\s\/:]/g, '_')}.pdf`,
@@ -466,7 +499,7 @@ export function generarPresupuestoPDF(presupuesto, tasa_bcv, clienteData, action
   if (!presupuesto) return;
 
   const emp = DATOS_EMPRESAS[presupuesto.empresa] || DATOS_EMPRESAS.directa;
-  const fechaStr = formatearFechaSENIAT(presupuesto.fecha);
+  const fechaStr = formatearFechaSENIAT(presupuesto.fecha || presupuesto.fecha_raw);
   const numStr = String(presupuesto.num || 'SN').trim();
   const tasa = Number(tasa_bcv || presupuesto.tasa_bcv) || 0;
   const usaBs = tasa > 0;
@@ -509,7 +542,7 @@ export function generarPresupuestoPDF(presupuesto, tasa_bcv, clienteData, action
       ['CONDICION: ', 'Cotización'],
       ['VALIDO HASTA: ', presupuesto.vence ? formatearFechaSENIAT(presupuesto.vence) : '45 días'],
       ['EMPRESA: ', presupuesto.empresa === 'distribuidora' ? 'Distribuidora ARJ' : 'Venta Directa'],
-      ['VENDEDOR: ', (presupuesto.vendedor || 'ARJ').toUpperCase()]
+      ['VENDEDOR: ', (presupuesto.vendedor || '—').toUpperCase()]
     ],
     columnas: ['PRODUCTO', 'CANT', usaBs ? 'PRECIO U.' : 'PRECIO U. $', usaBs ? 'TOTAL' : 'TOTAL $'],
     filas,
@@ -521,6 +554,7 @@ export function generarPresupuestoPDF(presupuesto, tasa_bcv, clienteData, action
       `${emp.nombre} · ${emp.rif} · Tel: ${emp.telefono}`,
       'Exento de IVA según Decreto 126, Artículo 63, Numeral 02 (Sector agropecuario primario).'
     ],
+    anulada: presupuesto.estado === 'rechazado' || presupuesto.estado === 'anulado',
     filename: `Presupuesto_${numStr}_${fechaStr.replace(/[\s\/:]/g, '_')}.pdf`,
     action
   });
@@ -864,18 +898,24 @@ export function generarNotaEntregaPDF(nota, usuario, action = 'download') {
 
   const fStr = nota.fecha instanceof Date ? formatearFechaSENIAT(nota.fecha.toISOString()) : formatearFechaSENIAT(nota.fecha);
   const numStr = String(nota.numero || 'SN').trim();
-  const totalCosto = Number(nota.totalCosto) || 0;
-
-  const filas = (nota.items || []).map(it => {
+  const itemsNota = nota.items || [];
+  let totalUnidades = 0;
+  let sumaCostos = 0;
+  const filas = itemsNota.map(it => {
     const cant = Number(it.cantidad != null ? it.cantidad : (it.cant != null ? it.cant : 1)) || 1;
     const costoU = Number(it.costo_unitario) || 0;
+    const sub = cant * costoU;
+    totalUnidades += cant;
+    sumaCostos += sub;
     return [
       formatearItemDescSENIAT(it),
       String(cant),
       fmtBsSENIAT(costoU),
-      fmtBsSENIAT(cant * costoU)
+      fmtBsSENIAT(sub)
     ];
   });
+  const totalCosto = Number(nota.totalCosto) > 0 ? Number(nota.totalCosto) : sumaCostos;
+  const unidadesMostrar = Number(nota.unidades) > 0 ? Number(nota.unidades) : totalUnidades;
 
   const dateFile = nota.fecha instanceof Date ? nota.fecha.toISOString().split('T')[0] : fStr.replace(/[\s\/:]/g, '_');
 
@@ -901,7 +941,7 @@ export function generarNotaEntregaPDF(nota, usuario, action = 'download') {
     clausulas: [
       { partes: [{ text: 'Nota de entrega interna sin validez fiscal. Válida para control de inventario y rotación.', italic: true }] }
     ],
-    totalIzq: `Items: ${filas.length}`,
+    totalIzq: `Items: ${filas.length} · Unid: ${unidadesMostrar}`,
     totalCentro: 'TRASPASO INTER-EMPRESA',
     totalDer: `TOTAL COSTO USD  ${fmtBsSENIAT(totalCosto)}`,
     pieNotas: [
