@@ -51,7 +51,13 @@
             <div v-for="n in store.emitirNegativos" :key="n.cod_alt">{{ n.cod_alt }}: solicitado {{ n.cant }}, disponible {{ n.stock }}</div>
           </div>
         </div>
-        <div v-if="errorEnvio" class="me-aviso rojo"><i class="ti ti-alert-circle"></i><div><strong>La factura NO se emitió.</strong> {{ errorEnvio }}</div></div>
+        <div v-if="errorEnvio" :class="resultadoIncierto ? 'me-aviso oro' : 'me-aviso rojo'">
+          <i :class="resultadoIncierto ? 'ti ti-alert-triangle' : 'ti ti-alert-circle'"></i>
+          <div>
+            <strong>{{ resultadoIncierto ? 'No se pudo confirmar la emisión.' : 'La factura NO se emitió.' }}</strong>
+            {{ errorEnvio }}
+          </div>
+        </div>
 
         <div class="me-cols">
           <section class="me-panel">
@@ -100,6 +106,7 @@ const errorEnvio = ref('');
 const t = computed(() => store.totales);
 const descuento = computed(() => descuentoCarrito(store.subtotalCarrito, t.value, store.estadoTasas));
 const debe = computed(() => store.carrito.tipo_pago === 'credito' && store.faltaPorPagarUSD > 0.01);
+const resultadoIncierto = ref(false);
 const condicion = computed(() => {
   if (store.carrito.tipo_pago !== 'credito') return 'Contado';
   return debe.value ? `Crédito ${store.carrito.dias_credito} días` : 'Contado (crédito ya pagado completo)';
@@ -108,6 +115,7 @@ const condicion = computed(() => {
 watch(() => store.modalEmitirActivo, abierto => {
   if (!abierto) return;
   errorEnvio.value = '';
+  resultadoIncierto.value = false;
   paso.value = store.emitirBloqueo ? 'bloqueo' : 'fiscal';
 }, { immediate: true });
 
@@ -122,8 +130,12 @@ function cerrar() {
 
 async function emitir() {
   errorEnvio.value = '';
+  resultadoIncierto.value = false;
   const r = await store.emitirFactura();
   if (r && r.ok) cerrar();
-  else errorEnvio.value = (r && r.error) || 'No se pudo emitir. Intenta de nuevo.';
+  else {
+    errorEnvio.value = (r && r.error) || 'No se pudo emitir. Intenta de nuevo.';
+    resultadoIncierto.value = !!(r && r.resultadoIncierto);
+  }
 }
 </script>

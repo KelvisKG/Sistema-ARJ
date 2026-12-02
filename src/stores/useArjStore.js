@@ -780,6 +780,11 @@ export const useArjStore = defineStore('arj', {
       try {
         const res = await db.emitirFacturaBD(factura, items, pagos);
         if (!res.ok) {
+          if (res.resultadoIncierto) {
+            this.notif('⚠️ ' + res.error, 'warning');
+            this.logBitacora('error', `Resultado de emisión no confirmado: ${res.error}`, true);
+            return { ok: false, error: res.error, resultadoIncierto: true };
+          }
           this.notif('❌ La factura NO se emitió: ' + res.error, 'error');
           this.logBitacora('error', `Emisión rechazada: ${res.error}`, true);
           return { ok: false, error: res.error };

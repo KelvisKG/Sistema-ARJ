@@ -152,6 +152,27 @@ describe('modales y componentes', () => {
 });
 
 describe('flujo de facturación en el store', () => {
+  test('advierte que la emisión puede haberse guardado si se perdió la respuesta', async () => {
+    const mod = modales['../src/components/modals/EmitirFacturaModal.vue'];
+    const { w, store } = await montar(mod.default, s => {
+      s.modalEmitirActivo = true;
+      s.emitirFactura = vi.fn(async () => ({
+        ok: false,
+        resultadoIncierto: true,
+        error: 'La factura pudo haberse guardado; revisa el historial antes de volver a emitir.'
+      }));
+    });
+
+    await w.find('.me-respuesta.no').trigger('click');
+    await w.find('.btn-green').trigger('click');
+    await flushPromises();
+
+    expect(w.text()).toContain('No se pudo confirmar la emisión.');
+    expect(w.text()).toContain('revisa el historial antes de volver a emitir');
+    expect(w.text()).not.toContain('La factura NO se emitió.');
+    expect(store.emitirFactura).toHaveBeenCalledOnce();
+  });
+
   test('pago en Bs a tasa BCV completa una venta de contado', async () => {
     const { store } = await montar({ template: '<div/>' });
     store.carrito.pagos = [];

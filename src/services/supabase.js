@@ -50,7 +50,15 @@ async function rpc(nombre, args) {
     }
     return data;
   } catch (e) {
-    return { ok: false, error: e.message || String(e) };
+    const mensaje = e && e.message ? e.message : String(e);
+    if (e && e.name === 'TypeError' && /failed to fetch|networkerror|load failed/i.test(mensaje)) {
+      return {
+        ok: false,
+        resultadoIncierto: true,
+        error: 'No se pudo confirmar la respuesta por un problema de conexión. La factura pudo haberse guardado; revisa el historial antes de volver a emitir.'
+      };
+    }
+    return { ok: false, error: mensaje };
   }
 }
 
