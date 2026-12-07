@@ -30,7 +30,7 @@ vi.mock('../src/services/supabase.js', async (original) => ({
 
 import { useArjStore } from '../src/stores/useArjStore.js';
 import { mapFactura } from '../src/services/supabase.js';
-import { fmtBCV, fmtDolar, fmtBsMonto, totalEnDivisas } from '../src/services/pricing.js';
+import { fmtBCV, fmtDolar, fmtBsMonto, fmtUSD, totalEnDivisas } from '../src/services/pricing.js';
 
 const vistas = import.meta.glob('../src/views/*.vue', { eager: true });
 const modales = import.meta.glob('../src/components/**/*.vue', { eager: true });
@@ -152,6 +152,26 @@ describe('modales y componentes', () => {
 });
 
 describe('flujo de facturación en el store', () => {
+  test('Historial suma solo facturas no anuladas del mes actual', async () => {
+    const hoy = new Date();
+    const fechaEsteMes = new Date(hoy.getFullYear(), hoy.getMonth(), 2, 12).toISOString();
+    const fechaMesAnterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 15, 12).toISOString();
+    const { w, store } = await montar(vistas['../src/views/HistorialView.vue'].default, s => {
+      s.todasFacturas = [
+        { id: 1, estado: 'pagada', fecha: '02 dic 2026', fecha_raw: fechaEsteMes, total: 50 },
+        { id: 2, estado: 'pendiente', fecha: '15 nov 2026', fecha_raw: fechaMesAnterior, total: 100 },
+        { id: 3, estado: 'anulada', fecha: '03 dic 2026', fecha_raw: fechaEsteMes, total: 500 },
+        { id: 4, estado: 'pagada', fecha: 'fecha inválida', total: 700 }
+      ];
+    });
+    const kpi = w.findAll('.kpi-card').find(card => card.text().includes('Ventas del Mes'));
+
+    expect(kpi.text()).toContain(fmtUSD(50));
+    expect(kpi.text()).not.toContain(fmtUSD(650));
+    expect(kpi.text()).not.toContain(fmtUSD(750));
+    expect(store.todasFacturas).toHaveLength(4);
+  });
+
   test('advierte que la emisión puede haberse guardado si se perdió la respuesta', async () => {
     const mod = modales['../src/components/modals/EmitirFacturaModal.vue'];
     const { w, store } = await montar(mod.default, s => {

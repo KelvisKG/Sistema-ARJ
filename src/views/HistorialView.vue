@@ -191,16 +191,13 @@ const totalAnuladas = computed(() => {
 });
 
 const totalFacturado = computed(() => {
-  // Ventas del mes (only pagadas/pendientes of current month)
-  const today = new Date();
+  const hoy = new Date();
   return store.todasFacturas.filter(f => {
     if (f.estado === 'anulada') return false;
-    // Basic month check assuming dd/mm/yyyy
-    const parts = (f.fecha || '').split('/');
-    if (parts.length >= 2) {
-      return parseInt(parts[1]) === (today.getMonth() + 1) && parseInt(parts[2]) === today.getFullYear();
-    }
-    return true; // Fallback
+    const fecha = f.fecha_raw ? new Date(f.fecha_raw) : null;
+    return fecha && Number.isFinite(fecha.getTime()) &&
+      fecha.getMonth() === hoy.getMonth() &&
+      fecha.getFullYear() === hoy.getFullYear();
   }).reduce((acc, f) => acc + (parseFloat(f.total) || 0), 0);
 });
 </script>
